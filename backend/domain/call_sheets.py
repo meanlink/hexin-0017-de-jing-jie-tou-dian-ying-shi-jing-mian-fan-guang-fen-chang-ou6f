@@ -16,6 +16,21 @@ def get_sheet(conn, sheet_id):
     return {"sheet": sheet, "calls": calls}
 
 
+def insert_sheet(conn, survey_id, day, cluster, camera_axis, unit, signer, rows):
+    sheet = conn.execute(
+        """INSERT INTO call_sheets(survey_id,shoot_day,cluster,camera_axis,unit,signed_by)
+           VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (survey_id, day, cluster, camera_axis, unit, signer),
+    ).fetchone()
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO surface_calls VALUES (%s,%s,%s,%s,%s,%s)",
+            [(sheet["id"], row["shot"], row["ground"], row["id"], row["start"], row["finish"])
+             for row in rows],
+        )
+    return get_sheet(conn, sheet["id"])
+
+
 def sign(conn, body, signer):
     location_schedule(conn)
     survey = get(conn, body.survey_id)
@@ -25,18 +40,8 @@ def sign(conn, body, signer):
         raise DomainError(409, "New meter takes require resurveying this shoot day")
     rows = cue_rows(conn, body)
     check_overlaps(conn, day, body.unit, rows)
-    sheet = conn.execute(
-        """INSERT INTO call_sheets(survey_id,shoot_day,cluster,camera_axis,unit,signed_by)
-           VALUES (%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (body.survey_id, day, body.cluster, rows[0]["camera_axis"], body.unit, signer),
-    ).fetchone()
-    with conn.cursor() as cursor:
-        cursor.executemany(
-            "INSERT INTO surface_calls VALUES (%s,%s,%s,%s,%s,%s)",
-            [(sheet["id"], row["shot"], row["ground"], row["id"], row["start"], row["finish"])
-             for row in rows],
-        )
-    return get_sheet(conn, sheet["id"])
+    return insert_sheet(conn, body.survey_id, day, body.cluster, rows[0]["camera_axis"],
+                        body.unit, signer, rows)
 
 
 def cancel(conn, sheet_id):
